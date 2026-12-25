@@ -53,6 +53,12 @@ class SwitchboardTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(body["error"], "message_must_be_nonempty_text")
 
+    def test_invalid_unicode_does_not_enter_inbox(self):
+        status, body = self.request("/messages", "POST", {"message": "\ud800"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "message_must_be_valid_unicode")
+        self.assertEqual(self.request("/messages"), (200, {"messages": []}))
+
 
 if __name__ == "__main__":
     unittest.main()

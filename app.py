@@ -10,6 +10,7 @@ import threading
 MAX_BODY_BYTES = 4096
 MAX_MESSAGE_CHARS = 1000
 MESSAGE_HISTORY = 100
+SOCKET_TIMEOUT_SECONDS = 5
 
 
 class MessageStore:
@@ -34,6 +35,7 @@ class MessageStore:
 
 class SwitchboardHandler(BaseHTTPRequestHandler):
     server_version = "LocalSwitchboard/1.0"
+    timeout = SOCKET_TIMEOUT_SECONDS
 
     def do_GET(self):
         if self.path == "/healthz":
@@ -62,9 +64,14 @@ class SwitchboardHandler(BaseHTTPRequestHandler):
             self._respond(413, {"error": "body_too_large"})
             return
 
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self._respond(400, {"error": "incomplete_body"})
+            return
+
         try:
-            payload = json.loads(self.rfile.read(length))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            payload = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             self._respond(400, {"error": "invalid_json"})
             return
 
@@ -74,6 +81,12 @@ class SwitchboardHandler(BaseHTTPRequestHandler):
             return
         if len(message) > MAX_MESSAGE_CHARS:
             self._respond(400, {"error": "message_too_long", "max_chars": MAX_MESSAGE_CHARS})
+            return
+
+        try:
+            message.encode("utf-8")
+        except UnicodeEncodeError:
+            self._respond(400, {"error": "message_must_be_valid_unicode"})
             return
 
         item = self.server.store.add(message.strip())
@@ -88,10 +101,6 @@ class SwitchboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format_string, *args):
-        # Keep the default request log useful without exposing request bodies.
-        super().log_message(format_string, *args)
-
 
 class SwitchboardHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -103,7 +112,7 @@ class SwitchboardHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    host = os.environ.get("HOST", "0.0.0.0")
+    host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8080"))
     server = SwitchboardHTTPServer((host, port))
     print(f"Local Switchboard listening on {host}:{port}", flush=True)
